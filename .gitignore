@@ -1,0 +1,55 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# MongoDB runtime data
+unittest/
+**/mongod.lock
+**/WiredTiger*
+**/journal/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials
+credentials.*
+.aws/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Go
+*.test
+*.out
+
+# Docker
+.docker/
+
+# Kubernetes
+.kube/
+kubeconfig
+
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+crash.log
+
+# IDE
+.idea/
+.vscode/
+
+# Local backup files
+*.bak
+*.rolling-backup

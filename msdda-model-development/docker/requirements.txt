@@ -1,0 +1,5 @@
+numpy==1.26.4
+pandas==2.2.3
+prophet==1.1.7
+pymongo==4.10.1
+scikit-learn==1.5.2
