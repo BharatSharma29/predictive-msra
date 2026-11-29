@@ -1,17 +1,14 @@
-import requests
-import datetime
 import os
-
-# import MongoClient
+import math
+import datetime
+import requests
 from pymongo import MongoClient
 
-requests.packages.urllib3.disable_warnings()
-
-# EKS testbed connections
 mongo_uri = os.environ.get(
     "MONGO_URI",
     "mongodb://user-db.scaling.svc.cluster.local:27017"
 )
+
 prometheus_base_url = os.environ.get(
     "PROMETHEUS_URL",
     "http://prometheus-server.monitoring.svc.cluster.local/api/v1/query"
@@ -20,129 +17,12 @@ prometheus_base_url = os.environ.get(
 client = MongoClient(mongo_uri, serverSelectionTimeoutMS=5000)
 mongodb = client["mongo_scaling"]
 
-def get_time_series_entry(microservice, time_series_value):
-    entry = time_series_value
-    entry["label"] = get_label(time_series_value)
-    entry["metadata"] = {
-        "name": microservice.name,
-        "namespace": microservice.namespace,
-        "deployment": microservice.deployment,
-    }
-    entry["timestamp"] = datetime.datetime.utcnow()
-    print(entry)
-    return entry
-
-
-def query_prometheus(query, query_name):
-    try:
-        response = requests.get(
-            prometheus_base_url,
-            params={"query": query},
-            timeout=10,
-        )
-        response.raise_for_status()
-        metric_result = response.json()
-
-        if metric_result.get("status") != "success":
-            print(f"Prometheus query failed: {query_name}")
-            return None
-
-        return metric_result.get("data", {}).get("result") or None
-
-    except (requests.RequestException, ValueError) as error:
-        print(f"Prometheus error for {query_name}: {error}")
-        return None
-
-
-def get_values(results):
-    if not results:
-        return None
-
-    try:
-        import math
-        value = float(results[0]["value"][1])
-        return value if math.isfinite(value) else None
-    except (KeyError, IndexError, TypeError, ValueError):
-        return None
-
-
-def get_metrics(metrics):
-    selector = (
-        f'namespace="{metrics.namespace}",'
-        f'service="{metrics.deployment}",'
-        f'method="{metrics.method}"'
-    )
-
-    qps_query = (
-        "sum(rate("
-        f'microservices_demo_user_request_count{{{selector}}}'
-        f'[{metrics.time_frame}]'
-        "))"
-    )
-
-    latency_sum_query = (
-        "sum(rate("
-        f'microservices_demo_user_request_latency_microseconds_sum'
-        f'{{{selector}}}[{metrics.time_frame}]'
-        "))"
-    )
-
-    latency_count_query = (
-        "sum(rate("
-        f'microservices_demo_user_request_latency_microseconds_count'
-        f'{{{selector}}}[{metrics.time_frame}]'
-        "))"
-    )
-
-    qps = get_values(query_prometheus(qps_query, "QPS"))
-    latency_sum = get_values(
-        query_prometheus(latency_sum_query, "latency sum")
-    )
-    latency_count = get_values(
-        query_prometheus(latency_count_query, "latency count")
-    )
-
-    average_latency = None
-    if latency_sum is not None and latency_count is not None:
-        if latency_count > 0:
-            average_latency = latency_sum / latency_count
-
-    replicas_query = (
-        "kube_deployment_spec_replicas"
-        f'{{namespace="{metrics.namespace}",'
-        f'deployment="{metrics.deployment}"}}'
-    )
-    replicas = get_values(
-        query_prometheus(replicas_query, "deployment replicas")
-    )
-
-    return {
-        "latency": average_latency,
-        "slo_target": metrics.target,
-        "slo_current": None,
-        "failure_rate": None,
-        "performance": None,
-        "qps_success": qps,
-        "qps_failure": None,
-        "replicas": replicas,
-    }
-
 
 class Microservice:
     def __init__(
-        self,
-        name,
-        performance_metric,
-        latency_metric,
-        time_frame,
-        job,
-        method,
-        route,
-        target,
-        quantile,
-        namespace,
-        deployment,
-    ) -> None:
+        self, name, performance_metric, latency_metric, time_frame,
+        job, method, route, target, quantile, namespace, deployment
+    ):
         self.name = name
         self.performance_metric = performance_metric
         self.latency_metric = latency_metric
@@ -156,75 +36,175 @@ class Microservice:
         self.deployment = deployment
 
 
+def query_prometheus(query, query_name):
+    try:
+        response = requests.get(
+            prometheus_base_url,
+            params={"query": query},
+            timeout=10,
+        )
+        response.raise_for_status()
+        result = response.json()
+
+        if result.get("status") != "success":
+            print(f"Prometheus query failed: {query_name}", flush=True)
+            return []
+
+        return result.get("data", {}).get("result", [])
+
+    except (requests.RequestException, ValueError) as error:
+        print(f"Prometheus error ({query_name}): {error}", flush=True)
+        return []
+
+
+def get_values(results):
+    if not results:
+        return None
+
+    try:
+        values = [
+            float(item["value"][1])
+            for item in results
+        ]
+        total = sum(values)
+        return total if math.isfinite(total) else None
+    except (KeyError, IndexError, TypeError, ValueError):
+        return None
+
+
+def get_metrics(service):
+    selector = (
+        f'namespace="{service.namespace}",'
+        f'service="{service.deployment}"'
+    )
+    window = service.time_frame
+
+    total_query = (
+        "sum(rate(request_duration_seconds_count"
+        f'{{{selector}}}[{window}]))'
+    )
+
+    within_slo_query = (
+        "sum(rate(request_duration_seconds_bucket"
+        f'{{{selector},le="2.5"}}[{window}]))'
+    )
+
+    latency_sum_query = (
+        "sum(rate(request_duration_seconds_sum"
+        f'{{{selector}}}[{window}]))'
+    )
+
+    success_query = (
+        "sum(rate(request_duration_seconds_count"
+        f'{{{selector},status_code=~"2.."}}[{window}]))'
+    )
+
+    failure_query = (
+        "sum(rate(request_duration_seconds_count"
+        f'{{{selector},status_code!~"2.."}}[{window}]))'
+    )
+
+    replicas_query = (
+        "sum(kube_deployment_spec_replicas"
+        f'{{namespace="{service.namespace}",'
+        f'deployment="{service.deployment}"}})'
+    )
+
+    total = get_values(query_prometheus(total_query, "total requests"))
+    within_slo = get_values(
+        query_prometheus(within_slo_query, "requests within SLO")
+    )
+    latency_sum = get_values(
+        query_prometheus(latency_sum_query, "latency sum")
+    )
+    qps_success = get_values(
+        query_prometheus(success_query, "successful requests")
+    )
+    qps_failure = get_values(
+        query_prometheus(failure_query, "failed requests")
+    )
+    replicas = get_values(
+        query_prometheus(replicas_query, "replicas")
+    )
+
+    slo_current = None
+    if total is not None and total > 0 and within_slo is not None:
+        slo_current = within_slo / total
+
+    latency = None
+    if total is not None and total > 0 and latency_sum is not None:
+        latency = latency_sum / total
+
+    if qps_success is None:
+        qps_success = 0.0
+    if qps_failure is None:
+        qps_failure = 0.0
+
+    failure_rate = None
+    request_rate = qps_success + qps_failure
+    if request_rate > 0:
+        failure_rate = (qps_failure / request_rate) * 100
+
+    return {
+        "latency": latency,
+        "slo_target": float(service.target),
+        "slo_current": slo_current,
+        "failure_rate": failure_rate,
+        "performance": None,
+        "qps_success": qps_success,
+        "qps_failure": qps_failure,
+        "replicas": replicas,
+    }
+
+
+def get_label(data):
+    current = data.get("slo_current")
+    target = data.get("slo_target")
+    failure_rate = data.get("failure_rate")
+
+    if current is None or target is None:
+        return None
+
+    try:
+        current = float(current)
+        target = float(target)
+
+        if not math.isfinite(current) or not math.isfinite(target):
+            return None
+
+        if current < target:
+            return 1
+
+        if failure_rate is not None and float(failure_rate) > 2.0:
+            return 1
+
+        if current == target:
+            return 2
+
+        if failure_rate is None:
+            return 2
+
+        return 3
+
+    except (TypeError, ValueError):
+        return None
+
+
+def get_time_series_entry(service, values):
+    entry = dict(values)
+    entry["label"] = get_label(entry)
+    entry["metadata"] = {
+        "name": service.name,
+        "namespace": service.namespace,
+        "deployment": service.deployment,
+    }
+    entry["timestamp"] = datetime.datetime.utcnow()
+    print(entry, flush=True)
+    return entry
+
+
 def persist_data(entry):
-    if "microservices" not in mongodb.collection_names():
-        mongo_version = mongodb.command({"buildInfo": 1})["version"]
-        print(mongo_version)
-        if int(mongo_version[0]) >= 5:
-            collection = {
-                "timeField": "timestamp",
-                "metaField": "metadata",
-                "granularity": "seconds",
-            }
-            mongodb.create_collection(
-                "microservices", timeseries=collection, expireAfterSeconds=21600
-            )
-        else:
-            mongodb.create_collection("microservices")
-            # TTL of 6 hours
-            mongodb.microservices.ensure_index(
-                "timestamp", expireAfterSeconds=6 * 60 * 60
-            )
-        print("Collection is created !!")
+    if "microservices" not in mongodb.list_collection_names():
+        mongodb.create_collection("microservices")
 
     mongodb.microservices.insert_one(entry)
-
-
-def get_label(time_series):
-    # 1 - Poor: SLO is below target; scaling up may be required.
-    # 2 - Achieves: SLO meets target; maintain current resources.
-    # 3 - Exceeds: SLO exceeds target and failure rate permits scale-down.
-    # None - Insufficient or invalid monitoring data; do not scale.
-
-    slo_current = time_series.get("slo_current")
-    slo_target = time_series.get("slo_target")
-    failure_rate = time_series.get("failure_rate")
-
-    # SLO measurements are essential for classification.
-    if slo_current is None or slo_target is None:
-        return None
-
-    try:
-        current_performance = float(slo_current)
-        target_performance = float(slo_target)
-    except (TypeError, ValueError):
-        return None
-
-    if not all(map(lambda value: __import__("math").isfinite(value),
-                   (current_performance, target_performance))):
-        return None
-
-    # Poor SLO performance takes priority and triggers scale-up.
-    if current_performance < target_performance:
-        return 1
-
-    # Equal or better performance should not automatically trigger scale-down.
-    if current_performance == target_performance:
-        return 2
-
-    # Scale-down requires valid failure-rate information.
-    if failure_rate is None:
-        return 2
-
-    try:
-        failure_rate = float(failure_rate)
-    except (TypeError, ValueError):
-        return 2
-
-    if not __import__("math").isfinite(failure_rate):
-        return 2
-
-    if failure_rate > 2.0:
-        return 1
-
-    return 3
