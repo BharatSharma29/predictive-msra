@@ -1,9 +1,14 @@
-FROM jpksn/msdda-baseimage:0.0.1
+FROM python:3-slim
 
-COPY . .
+WORKDIR /usr/src/app
 
-RUN pip install -r requirements.txt
+COPY requirements.txt .
+
+RUN pip install --no-cache-dir -r requirements.txt \
+    && useradd --uid 1000 --create-home --shell /usr/sbin/nologin msdda
+
+COPY src ./src
 
 USER msdda
 
-CMD ["python3","-u","src/task.py"]
+CMD ["python3", "-u", "src/task.py"]

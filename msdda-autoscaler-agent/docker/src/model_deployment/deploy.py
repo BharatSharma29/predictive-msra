@@ -2,11 +2,11 @@ import os
 import scaling.agent as agent
 from pymongo import MongoClient, DESCENDING
 
-mongo_user = os.environ['MONGO_USER']
-mongo_password = os.environ['MONGO_PASSWORD']
-
-mongo_uri = F"mongodb://{mongo_user}:{mongo_password}@mas-mongo-ce-0.mas-mongo-ce-svc.mongoce.svc.cluster.local:27017,mas-mongo-ce-1.mas-mongo-ce-svc.mongoce.svc.cluster.local:27017,mas-mongo-ce-2.mas-mongo-ce-svc.mongoce.svc.cluster.local:27017"
-client = MongoClient(mongo_uri, authMechanism="SCRAM-SHA-256", tlsinsecure=True, authSource="admin", maxPoolSize=100, retryWrites=True, tls=True)
+mongo_uri = os.environ.get(
+    "MONGO_URI",
+    "mongodb://user-db.scaling.svc.cluster.local:27017"
+)
+client = MongoClient(mongo_uri, serverSelectionTimeoutMS=5000)
 mongodb = client["mongo_scaling"]
 
 stability_count = 6

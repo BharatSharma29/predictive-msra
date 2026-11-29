@@ -17,10 +17,17 @@
             labels:
               app: msdda-data-monitoring
           spec:
+            securityContext:
+              runAsUser: 1000
             containers:
             - name: msdda-data-monitoring
-              image: "jpksn/msdda-data-monitoring:0.0.1"
+              image: "bharatsharma29/msdda-data-monitoring:0.0.2"
               imagePullPolicy: Always
+              env:
+              - name: MONGO_URI
+                value: "mongodb://user-db.scaling.svc.cluster.local:27017"
+              - name: PROMETHEUS_URL
+                value: "http://prometheus-server.monitoring.svc.cluster.local/api/v1/query"
 
 - name: Deploying autoscaler-agent
   kubernetes.core.k8s:
@@ -40,10 +47,16 @@
             labels:
               app: msdda-autoscaler-agent
           spec:
+            serviceAccountName: msdda-autoscaler-agent
+            securityContext:
+              runAsUser: 1000
             containers:
             - name: msdda-autoscaler-agent
-              image: "jpksn/msdda-autoscaler-agent:0.0.1"
+              image: "bharatsharma29/msdda-autoscaler-agent:0.0.2"
               imagePullPolicy: Always
+              env:
+              - name: MONGO_URI
+                value: "mongodb://user-db.scaling.svc.cluster.local:27017"
 
 - name: Deploying model-development
   kubernetes.core.k8s:
@@ -63,6 +76,8 @@
             labels:
               app: msdda-model-development
           spec:
+            securityContext:
+              runAsUser: 1000
             containers:
             - name: msdda-model-development
               image: "jpksn/msdda-model-development:0.0.1"
@@ -86,6 +101,8 @@
             labels:
               app: msdda-model-deployment
           spec:
+            securityContext:
+              runAsUser: 1000
             containers:
             - name: msdda-model-deployment
               image: "jpksn/msdda-model-deployment:0.0.1"
@@ -109,6 +126,8 @@
             labels:
               app: msdda-quality-assurance
           spec:
+            securityContext:
+              runAsUser: 1000
             containers:
             - name: msdda-quality-assurance
               image: "jpksn/msdda-quality-assurance:0.0.1"
