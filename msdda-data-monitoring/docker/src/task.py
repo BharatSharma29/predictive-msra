@@ -13,6 +13,11 @@ SERVICES = [
         "deployment": "catalogue",
         "target": 0.85,
     },
+    {
+        "name": "getCarts",
+        "deployment": "carts",
+        "target": 0.85,
+    },
 ]
 
 def run_script():
