@@ -6,17 +6,17 @@ SERVICES = [
     {
         "name": "getUsers",
         "deployment": "user",
-        "target": 0.85,
+        "target": 0.95,
     },
     {
         "name": "getCatalogue",
         "deployment": "catalogue",
-        "target": 0.85,
+        "target": 0.95,
     },
     {
         "name": "getCarts",
         "deployment": "carts",
-        "target": 0.85,
+        "target": 0.95,
     },
 ]
 
