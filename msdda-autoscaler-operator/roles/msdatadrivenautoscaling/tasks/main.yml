@@ -21,7 +21,7 @@
               runAsUser: 1000
             containers:
             - name: msdda-data-monitoring
-              image: "bharatsharma29/msdda-data-monitoring:0.0.2"
+              image: "644015056897.dkr.ecr.eu-north-1.amazonaws.com/msdda-data-monitoring:0.0.5"
               imagePullPolicy: Always
               env:
               - name: MONGO_URI
@@ -52,7 +52,7 @@
               runAsUser: 1000
             containers:
             - name: msdda-autoscaler-agent
-              image: "bharatsharma29/msdda-autoscaler-agent:0.0.2"
+              image: "644015056897.dkr.ecr.eu-north-1.amazonaws.com/msdda-autoscaler-agent:0.0.1"
               imagePullPolicy: Always
               env:
               - name: MONGO_URI
