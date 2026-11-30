@@ -1,4 +1,5 @@
 import os
+from datetime import datetime, timedelta
 import scaling.agent as agent
 from pymongo import MongoClient, DESCENDING
 
@@ -39,7 +40,11 @@ def get_current_status():
         count = 0
         for data in stability:
             count += 1
-            print(f"Verifying scale down stability: {count}/{stability_count}")
+            print(
+                f"Verifying scale down stability: {count}/{stability_count} "
+                f"| Record ID: {data.get('_id')} "
+                f"| Timestamp: {data.get('timestamp')}"
+            )
 
             if data["label"] != 3:
                 print("Scale-down stability not achieved")
@@ -55,8 +60,71 @@ def get_current_status():
     return label
 
 
+def get_predictive_scale_up():
+    now = datetime.utcnow()
+
+    monitoring_query = {
+        "metadata.deployment": agent.DEPLOYMENT_NAME,
+        "metadata.namespace": agent.NAMESPACE,
+        "qps_success": {"$ne": None},
+    }
+
+    current_record = mongodb.microservices.find_one(
+        monitoring_query,
+        sort=[("timestamp", DESCENDING)]
+    )
+
+    if current_record is None:
+        print("No current QPS data; predictive scaling skipped")
+        return False
+
+    current_qps = current_record.get("qps_success")
+
+    forecast_query = {
+        "metadata.deployment": agent.DEPLOYMENT_NAME,
+        "metadata.namespace": agent.NAMESPACE,
+        "generated_at": {"$gte": now - timedelta(minutes=3)},
+        "forecast_for": {"$gt": now},
+    }
+
+    forecast = mongodb.forecasts.find_one(
+        forecast_query,
+        sort=[
+            ("generated_at", DESCENDING),
+            ("predicted_qps", DESCENDING)
+        ]
+    )
+
+    if forecast is None:
+        print("No recent valid forecast; using reactive scaling only")
+        return False
+
+    try:
+        current_qps = float(current_qps)
+        predicted_qps = float(forecast["predicted_qps"])
+    except (TypeError, ValueError, KeyError):
+        print("Invalid QPS or forecast value; predictive scaling skipped")
+        return False
+
+    print(
+        f"Predictive demand check: current QPS={current_qps:.2f}, "
+        f"forecast QPS={predicted_qps:.2f}"
+    )
+
+    if current_qps > 0 and predicted_qps >= current_qps * 1.20:
+        print("Predictive trigger: forecast demand is at least 20% higher")
+        return True
+
+    print("Predictive trigger not reached")
+    return False
+
+
 def deploy_model():
     label = get_current_status()
+
+    if get_predictive_scale_up():
+        label = 1
+
     deployment = agent.get_deployment()
 
     if deployment is None:

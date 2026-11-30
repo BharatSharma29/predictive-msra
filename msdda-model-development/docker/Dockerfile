@@ -8,6 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && useradd --system --create-home --shell /usr/sbin/nologin msdda
 
 WORKDIR /app
+ENV PYTHONPATH=/app/src
 
 COPY requirements.txt .
 
