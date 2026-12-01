@@ -10,33 +10,14 @@ def scale_up(namespace_name=NAMESPACE, deployment_name=DEPLOYMENT_NAME):
     deployment = k8s_apps_v1.read_namespaced_deployment(
         name=deployment_name, namespace=namespace_name
     )
+
     if deployment is not None:
-        if deployment.spec.replicas < 20:
-            print(f"Current number of replicas: {deployment.spec.replicas}")
-            deployment.spec.replicas = deployment.spec.replicas + 1
+        current_replicas = deployment.spec.replicas or 0
 
+        if current_replicas < 20:
+            print(f"Current number of replicas: {current_replicas}")
+            deployment.spec.replicas = current_replicas + 1
             print(f"Number of replicas after scale up: {deployment.spec.replicas}")
-
-            current_cpu_requests = deployment.spec.template.spec.containers[
-                0
-            ].resources.requests["cpu"]
-            current_cpu_limits = deployment.spec.template.spec.containers[
-                0
-            ].resources.limits["cpu"]            
-            print(
-                f"Current CPU request/limit: {current_cpu_requests}/{current_cpu_limits}"
-            )
-
-            current_cpu_requests = current_cpu_requests[0:current_cpu_requests.index("m")]
-            current_cpu_limits = current_cpu_limits[0:current_cpu_limits.index("m")]
-
-            deployment.spec.template.spec.containers[0].resources.requests[
-                "cpu"
-            ] = f"{int(float(current_cpu_requests) * 1.2)}m"
-
-            deployment.spec.template.spec.containers[0].resources.limits[
-                "cpu"
-            ] = f"{int(float(current_cpu_limits) * 1.2)}m"
 
             api_response = k8s_apps_v1.patch_namespaced_deployment(
                 name=deployment_name, namespace=namespace_name, body=deployment
@@ -44,11 +25,11 @@ def scale_up(namespace_name=NAMESPACE, deployment_name=DEPLOYMENT_NAME):
 
             print("Deployment updated. status='%s'" % str(api_response.status))
             return True
-        else:
-            print("Max number of replicas reached: 20")
-            return False
-    else:
+
+        print("Max number of replicas reached: 20")
         return False
+
+    return False
 
 
 def scale_down(namespace_name=NAMESPACE, deployment_name=DEPLOYMENT_NAME):
