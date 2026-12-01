@@ -233,8 +233,24 @@ def deploy_model():
             print("Predictive scaling action recorded in MongoDB")
 
     elif label == 3:
-        print("Action: Performance is stable; scaling down")
-        agent.scale_down()
+        recent_predictive_action = mongodb.scaling_events.find_one({
+            "action": "predictive_scale_up",
+            "metadata.deployment": agent.DEPLOYMENT_NAME,
+            "metadata.namespace": agent.NAMESPACE,
+            "timestamp": {
+                "$gte": datetime.utcnow() - timedelta(
+                    seconds=predictive_cooldown_seconds
+                )
+            },
+        })
+
+        if recent_predictive_action is not None:
+            print(
+                "Predictive cooldown active; suppressing scale-down"
+            )
+        else:
+            print("Action: Performance is stable; scaling down")
+            agent.scale_down()
 
     elif label == 2:
         print("Performance achieves the target, nothing to do")
