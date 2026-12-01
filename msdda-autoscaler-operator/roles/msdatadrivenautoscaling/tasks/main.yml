@@ -52,7 +52,7 @@
               runAsUser: 1000
             containers:
             - name: msdda-autoscaler-agent
-              image: "644015056897.dkr.ecr.eu-north-1.amazonaws.com/msdda-autoscaler-agent:predictive-0.1"
+              image: "644015056897.dkr.ecr.eu-north-1.amazonaws.com/msdda-autoscaler-agent:predictive-0.2"
               imagePullPolicy: Always
               env:
               - name: MONGO_URI
