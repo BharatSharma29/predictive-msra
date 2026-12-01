@@ -82,6 +82,11 @@ def generate_forecast():
         })
     )
 
+    # Prophet requires timezone-naive timestamps.
+    history["ds"] = pd.to_datetime(
+        history["ds"], utc=True
+    ).dt.tz_localize(None)
+
     if len(history) < MINIMUM_OBSERVATIONS:
         logger.info(
             "Insufficient history: %s/%s observations",
