@@ -1,5 +1,7 @@
 import os
+import math
 from datetime import datetime, timedelta
+
 import scaling.agent as agent
 from pymongo import MongoClient, DESCENDING
 
@@ -7,10 +9,13 @@ mongo_uri = os.environ.get(
     "MONGO_URI",
     "mongodb://user-db.scaling.svc.cluster.local:27017"
 )
+
 client = MongoClient(mongo_uri, serverSelectionTimeoutMS=5000)
 mongodb = client["mongo_scaling"]
 
 stability_count = 6
+predictive_cooldown_seconds = 120
+
 
 def get_current_status():
     query = {
@@ -38,6 +43,7 @@ def get_current_status():
         ).sort("_id", DESCENDING).limit(stability_count)
 
         count = 0
+
         for data in stability:
             count += 1
             print(
@@ -76,9 +82,16 @@ def get_predictive_scale_up():
 
     if current_record is None:
         print("No current QPS data; predictive scaling skipped")
-        return False
+        return None
 
-    current_qps = current_record.get("qps_success")
+    current_timestamp = current_record.get("timestamp")
+
+    if (
+        current_timestamp is None
+        or current_timestamp < now - timedelta(seconds=60)
+    ):
+        print("Monitoring data is stale; predictive scaling skipped")
+        return None
 
     forecast_query = {
         "metadata.deployment": agent.DEPLOYMENT_NAME,
@@ -87,43 +100,90 @@ def get_predictive_scale_up():
         "forecast_for": {"$gt": now},
     }
 
+    # Select the newest forecast batch and its nearest future prediction.
     forecast = mongodb.forecasts.find_one(
         forecast_query,
         sort=[
             ("generated_at", DESCENDING),
-            ("predicted_qps", DESCENDING)
+            ("forecast_for", 1)
         ]
     )
 
     if forecast is None:
         print("No recent valid forecast; using reactive scaling only")
-        return False
+        return None
 
     try:
-        current_qps = float(current_qps)
+        current_qps = float(current_record["qps_success"])
         predicted_qps = float(forecast["predicted_qps"])
     except (TypeError, ValueError, KeyError):
         print("Invalid QPS or forecast value; predictive scaling skipped")
-        return False
+        return None
+
+    if (
+        not math.isfinite(current_qps)
+        or not math.isfinite(predicted_qps)
+        or current_qps <= 0
+        or predicted_qps < 0
+    ):
+        print("Invalid numeric QPS values; predictive scaling skipped")
+        return None
 
     print(
         f"Predictive demand check: current QPS={current_qps:.2f}, "
-        f"forecast QPS={predicted_qps:.2f}"
+        f"nearest forecast QPS={predicted_qps:.2f}"
     )
 
-    if current_qps > 0 and predicted_qps >= current_qps * 1.20:
+    event_query = {
+        "action": "predictive_scale_up",
+        "metadata.deployment": agent.DEPLOYMENT_NAME,
+        "metadata.namespace": agent.NAMESPACE,
+    }
+
+    # Prevent repeated actions on the same forecast batch.
+    previous_batch = mongodb.scaling_events.find_one({
+        **event_query,
+        "forecast_generated_at": forecast["generated_at"],
+    })
+
+    if previous_batch is not None:
+        print("This forecast batch has already triggered scaling")
+        return None
+
+    # Persistent cooldown survives agent restarts.
+    recent_action = mongodb.scaling_events.find_one({
+        **event_query,
+        "timestamp": {
+            "$gte": now - timedelta(
+                seconds=predictive_cooldown_seconds
+            )
+        },
+    })
+
+    if recent_action is not None:
+        print("Predictive scaling cooldown active; skipping scale-up")
+        return None
+
+    if predicted_qps >= current_qps * 1.20:
         print("Predictive trigger: forecast demand is at least 20% higher")
-        return True
+        return forecast
 
     print("Predictive trigger not reached")
-    return False
+    return None
 
 
 def deploy_model():
     label = get_current_status()
 
-    if get_predictive_scale_up():
-        label = 1
+    # Predictive scaling may override normal performance, but never
+    # a confirmed stable scale-down decision or missing monitoring data.
+    predictive_forecast = None
+
+    if label == 2:
+        predictive_forecast = get_predictive_scale_up()
+
+        if predictive_forecast is not None:
+            label = 1
 
     deployment = agent.get_deployment()
 
@@ -131,28 +191,54 @@ def deploy_model():
         print("Target deployment not found")
         return False
 
-    availableReplicas = deployment.status.available_replicas or 0
+    available_replicas = deployment.status.available_replicas or 0
     replicas = deployment.spec.replicas or 0
-    cpuRequests = deployment.spec.template.spec.containers[0].resources.requests['cpu']
-    cpuLimits = deployment.spec.template.spec.containers[0].resources.limits['cpu']
 
-    print(f"Available replicas: {availableReplicas}")
+    container = deployment.spec.template.spec.containers[0]
+    resources = container.resources
+
+    cpu_requests = (resources.requests or {}).get("cpu", "unset")
+    cpu_limits = (resources.limits or {}).get("cpu", "unset")
+
+    print(f"Available replicas: {available_replicas}")
     print(f"Replicas: {replicas}")
-    print(f"Current CPU request: {cpuRequests}")
-    print(f"Current CPU limit: {cpuLimits}")
+    print(f"Current CPU request: {cpu_requests}")
+    print(f"Current CPU limit: {cpu_limits}")
 
-    if availableReplicas == replicas:
-        if label == 1:
-            print("Action: Poor performance, scaling up the microservice")
-            agent.scale_up()
-        elif label == 3:
-            print("Action: Performance is better than expected, scaling down")
-            agent.scale_down()
-        elif label == 2:
-            print("Performance achieves the target, nothing to do")
-        else:
-            print("No valid database result; skipping scaling")
-    else:
+    if available_replicas != replicas:
         print("Scaling is already in progress")
+        return True
+
+    if label == 1:
+        print("Action: Poor performance or predictive demand; scaling up")
+
+        scaled = agent.scale_up()
+
+        if scaled and predictive_forecast is not None:
+            mongodb.scaling_events.insert_one({
+                "action": "predictive_scale_up",
+                "metadata": {
+                    "deployment": agent.DEPLOYMENT_NAME,
+                    "namespace": agent.NAMESPACE,
+                },
+                "timestamp": datetime.utcnow(),
+                "forecast_generated_at": predictive_forecast["generated_at"],
+                "forecast_for": predictive_forecast["forecast_for"],
+                "predicted_qps": float(
+                    predictive_forecast["predicted_qps"]
+                ),
+            })
+
+            print("Predictive scaling action recorded in MongoDB")
+
+    elif label == 3:
+        print("Action: Performance is stable; scaling down")
+        agent.scale_down()
+
+    elif label == 2:
+        print("Performance achieves the target, nothing to do")
+
+    else:
+        print("No valid database result; skipping scaling")
 
     return True
