@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 
 import scaling.agent as agent
 from pymongo import MongoClient, DESCENDING
+from kubernetes import client as k8s_client
 
 mongo_uri = os.environ.get(
     "MONGO_URI",
@@ -172,6 +173,33 @@ def get_predictive_scale_up():
     return None
 
 
+
+k8s_core_v1 = k8s_client.CoreV1Api()
+
+
+def has_cpu_unschedulable_replica():
+    pods = k8s_core_v1.list_namespaced_pod(
+        namespace=agent.NAMESPACE,
+        label_selector=f"app={agent.DEPLOYMENT_NAME}",
+    )
+
+    for pod in pods.items:
+        if pod.status.phase != "Pending":
+            continue
+
+        for condition in pod.status.conditions or []:
+            if (
+                condition.type == "PodScheduled"
+                and condition.status == "False"
+                and condition.reason == "Unschedulable"
+                and "Insufficient cpu" in (condition.message or "")
+            ):
+                print(f"CPU-unschedulable replica detected: {pod.metadata.name}")
+                return True
+
+    return False
+
+
 def deploy_model():
     label = get_current_status()
 
@@ -207,6 +235,33 @@ def deploy_model():
     print(f"Current CPU limit: {cpu_limits}")
 
     if available_replicas != replicas:
+        if (
+            available_replicas < replicas
+            and label == 3
+            and has_cpu_unschedulable_replica()
+        ):
+            recent_action = mongodb.scaling_events.find_one({
+                "action": "predictive_scale_up",
+                "metadata.deployment": agent.DEPLOYMENT_NAME,
+                "metadata.namespace": agent.NAMESPACE,
+                "timestamp": {
+                    "$gte": datetime.utcnow() - timedelta(
+                        seconds=predictive_cooldown_seconds
+                    )
+                },
+            })
+
+            if recent_action is None:
+                print(
+                    "Stable workload and CPU-unschedulable extra replica; "
+                    "scaling down by one to recover capacity"
+                )
+                agent.scale_down()
+            else:
+                print("Predictive cooldown active; deferring capacity recovery")
+
+            return True
+
         print("Scaling is already in progress")
         return True
 

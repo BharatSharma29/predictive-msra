@@ -5,7 +5,7 @@ env:
     AWS_DEFAULT_REGION: eu-north-1
     AWS_ACCOUNT_ID: "644015056897"
     REPOSITORY_NAME: msdda-autoscaler-agent
-    IMAGE_TAG: "predictive-0.1"
+    IMAGE_TAG: "predictive-0.2"
 
 phases:
   pre_build:
