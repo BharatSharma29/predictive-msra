@@ -175,14 +175,15 @@ def get_predictive_scale_up():
 def deploy_model():
     label = get_current_status()
 
-    # Predictive scaling may override normal performance, but never
-    # a confirmed stable scale-down decision or missing monitoring data.
+    # Check forecast demand before making either a stable-state
+    # scale-down decision or a target-achieved no-op decision.
     predictive_forecast = None
 
-    if label == 2:
+    if label in (2, 3):
         predictive_forecast = get_predictive_scale_up()
 
         if predictive_forecast is not None:
+            print("Predictive demand overrides the normal monitoring label")
             label = 1
 
     deployment = agent.get_deployment()
