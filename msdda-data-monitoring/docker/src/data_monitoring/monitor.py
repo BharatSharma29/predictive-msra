@@ -86,7 +86,7 @@ def get_metrics(service):
 
     within_slo_query = (
         "sum(rate(request_duration_seconds_bucket"
-        f'{{{selector},le="0.00004"}}[{window}]))'
+        f'{{{selector},le="2.5"}}[{window}]))'
     )
 
     latency_sum_query = (

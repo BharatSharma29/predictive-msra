@@ -21,7 +21,7 @@
               runAsUser: 1000
             containers:
             - name: msdda-data-monitoring
-              image: "644015056897.dkr.ecr.eu-north-1.amazonaws.com/msdda-data-monitoring:0.0.5"
+              image: "644015056897.dkr.ecr.eu-north-1.amazonaws.com/msdda-data-monitoring:0.0.8"
               imagePullPolicy: Always
               env:
               - name: MONGO_URI
