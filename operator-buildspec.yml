@@ -4,7 +4,7 @@ env:
   variables:
     AWS_DEFAULT_REGION: eu-north-1
     AWS_ACCOUNT_ID: "644015056897"
-    IMAGE_TAG: "predictive-0.2"
+    IMAGE_TAG: "predictive-0.3"
 
 phases:
   pre_build:
